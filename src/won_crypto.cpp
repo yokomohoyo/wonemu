@@ -145,15 +145,34 @@ static std::string jsonKey(const DsaKey& k, const char* indent) {
     return o.str();
 }
 
+#ifdef _WIN32
+// The state directory may be on a drive without file permissions, so on Windows
+// keys.json is encrypted for the signed-in user: this mark, then hex.
+static const std::string kProtectedMark = "windows-user-encrypted:";
+
+static bool protect(const std::string& in, bool decrypt, std::string& out) {
+    size_t size = 0;
+    char* data = torch_protect(in.data(), in.size(), decrypt, &size);
+    if (!data) return false;
+    out.assign(data, size);
+    free(data);
+    return true;
+}
+#endif
+
 void saveKeys(const std::string& path, const Keys& keys) {
     const std::string tmp = path + ".tmp";
+    std::string text = "{\n  \"root\": " + jsonKey(keys.root, "  ") + ",\n  \"auth\": " +
+                       jsonKey(keys.auth, "  ") + "\n}\n";
+#ifdef _WIN32
+    if (!protect(text, false, text)) throw WonError("cannot encrypt " + path);
+    text = kProtectedMark + hexEncode(Bytes(text.begin(), text.end())) + "\n";
+#endif
     {
         // Private keys: owner-only from creation.
         FILE* f = fopen(tmp.c_str(), "w");
         if (!f) throw WonError("cannot write " + path);
         chmod(tmp.c_str(), 0600);
-        std::string text = "{\n  \"root\": " + jsonKey(keys.root, "  ") + ",\n  \"auth\": " +
-                           jsonKey(keys.auth, "  ") + "\n}\n";
         fwrite(text.data(), 1, text.size(), f);
         fclose(f);
     }
@@ -166,7 +185,17 @@ std::optional<Keys> loadKeys(const std::string& path) {
     if (!in) return std::nullopt;
     std::stringstream ss;
     ss << in.rdbuf();
-    const std::string text = ss.str();
+    std::string text = ss.str();
+#ifdef _WIN32
+    if (text.rfind(kProtectedMark, 0) == 0) {
+        std::string hex = text.substr(kProtectedMark.size());
+        while (!hex.empty() && isspace((unsigned char)hex.back())) hex.pop_back();
+        const Bytes data = hexDecode(hex);
+        // Not "no keys": the caller would replace them.
+        if (!protect(std::string(data.begin(), data.end()), true, text))
+            throw WonError("cannot decrypt " + path + ": another Windows user or PC created it");
+    }
+#endif
     Keys keys;
     DsaKey* current = nullptr;
     size_t i = 0;
@@ -214,6 +243,11 @@ Keys provisionKeys(const std::string& directory, const ProvisionOptions& opt) {
     std::optional<Keys> keys = loadKeys(path);
     if (keys) {
         chmod(path.c_str(), 0600);
+#ifdef _WIN32
+        std::string mark(kProtectedMark.size(), 0);
+        std::ifstream(path).read(mark.data(), (std::streamsize)mark.size());
+        if (mark != kProtectedMark) saveKeys(path, *keys);  // an older version left them readable
+#endif
         if (opt.rootGroup && (keys->root.p != rootGroup.p || keys->root.q != rootGroup.q ||
                               keys->root.g != rootGroup.g))
             throw WonError("Stored root key uses different client parameters");

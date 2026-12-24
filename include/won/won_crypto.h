@@ -54,7 +54,8 @@ struct ProvisionOptions {
     bool nativeAuthProfile = false;  // auth key in the root group instead of compat
 };
 Keys provisionKeys(const std::string& directory, const ProvisionOptions& opt = {});
-// Reads keys.json only (no creation).
+// Reads keys.json only (no creation). On Windows the file is encrypted for the user who
+// created it; throws WonError when it belongs to another user or PC.
 std::optional<Keys> loadKeys(const std::string& path);
 void saveKeys(const std::string& path, const Keys& keys);
 
