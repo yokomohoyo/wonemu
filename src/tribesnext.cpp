@@ -5,6 +5,7 @@
 #include "won/won_master.h"
 #include "won/won_wire.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -422,8 +423,13 @@ std::string trimSpace(std::string s) {
 // Checks the certificate/key pair unlocks (against temporary stores) before touching the real stores.
 AccountCredentials installChecked(const std::string& username, const std::string& password, const std::string& certificate,
                                   const std::string& encrypted, const std::string& publicStore, const std::string& privateStore) {
-    char tmpl[] = "/tmp/torch-tn-XXXXXX";
-    if (!mkdtemp(tmpl)) throw WonError("cannot create a temporary directory");
+#ifdef _WIN32
+    const char* temp = getenv("TEMP");
+    std::string tmpl = std::string(temp ? temp : ".") + "/torch-tn-XXXXXX";
+#else
+    std::string tmpl = "/tmp/torch-tn-XXXXXX";
+#endif
+    if (!mkdtemp(tmpl.data())) throw WonError("cannot create a temporary directory");
     const std::string dir = tmpl, pub = dir + "/public.store", priv = dir + "/private.store";
     AccountCredentials cred;
     try {

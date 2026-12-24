@@ -191,7 +191,7 @@ Bytes pbkdf2HmacSha256(const Bytes& password, const Bytes& salt, uint32_t iterat
 Bytes randomBytes(size_t n) {
     Bytes out(n);
     size_t got = 0;
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
     while (got < n) {
         ssize_t r = getrandom(out.data() + got, n - got, 0);
         if (r <= 0) break;
