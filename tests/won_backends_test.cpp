@@ -58,6 +58,10 @@ int main() {
     threw = false;
     try { Json::parse("{\"a\":"); } catch (const WonError&) { threw = true; }
     CHECK(threw);
+    threw = false;
+    try { Json::parse(std::string(200000, '[')); } catch (const WonError&) { threw = true; }
+    CHECK(threw);
+    CHECK(Json::parse(std::string(100, '[') + std::string(100, ']')).items().size() == 1);
     puts("won backends ok");
     return 0;
 }

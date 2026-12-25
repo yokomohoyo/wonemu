@@ -102,6 +102,8 @@ namespace {
 struct Parser {
     const std::string& t;
     size_t i = 0;
+    int depth = 0;
+    static constexpr int MaxDepth = 128;  // value() calls itself for each level
     explicit Parser(const std::string& text) : t(text) {}
     [[noreturn]] void fail(const char* m) { throw WonError(std::string("invalid JSON: ") + m); }
     void ws() { while (i < t.size() && isspace((unsigned char)t[i])) ++i; }
@@ -153,6 +155,12 @@ struct Parser {
         return out;
     }
     Json value() {
+        if (++depth > MaxDepth) fail("nested too deeply");
+        Json v = valueAtDepth();
+        --depth;
+        return v;
+    }
+    Json valueAtDepth() {
         ws();
         if (i >= t.size()) fail("unexpected end");
         char c = t[i];
