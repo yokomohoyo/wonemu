@@ -74,7 +74,8 @@ DsaKey parsePrivateComponents(const Bytes& block) {
         if (len & 0x80) {
             size_t c = len & 0x7f;
             len = 0;
-            for (size_t i = 0; i < c; ++i) len = (len << 8) | block.at(off + i);
+            if (c > 4 || off + c > block.size()) throw WonError("bad private key length");
+            for (size_t i = 0; i < c; ++i) len = (len << 8) | block[off + i];
             off += c;
         }
         if (off + len > block.size()) throw WonError("short private key integer");
@@ -151,7 +152,7 @@ LoginOutcome wonLogin(const LoginRequest& req) {
         s.sendFrame(response);
 
         if (!s.recvFrame(payload)) return fail("auth server closed the connection");
-        if (payload.size() < 8 || payload[0] != 5 || getLE16(payload, 1) != 12 || getLE16(payload, 3) != 6)
+        if (payload.size() < 9 || payload[0] != 5 || getLE16(payload, 1) != 12 || getLE16(payload, 3) != 6)
             return fail("unexpected Auth1 reply");
         const int status = (int16_t)getLE16(payload, 5);
         if (status != 0) return fail("login rejected", status);
@@ -215,7 +216,7 @@ LoginOutcome wonLogin(const LoginRequest& req) {
         out.reply = payload;
         out.sessionKey = sessionKey;
         return out;
-    } catch (const WonError& e) {
+    } catch (const std::exception& e) { // whatever the reply was, it only fails the login
         return fail(e.what());
     }
 }

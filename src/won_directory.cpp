@@ -1,5 +1,6 @@
 #include "won/won_directory.h"
 
+#include <chrono>
 #include <arpa/inet.h>
 
 namespace won {
@@ -106,7 +107,12 @@ std::vector<ServiceEntity> directoryLookup(const std::string& host, int port, co
     q.flags = kDirFlagS | kDirFlagName | kDirFlagAddress | kDirFlagDisplay;
     s.sendFrame(encodeGetDir(q));
     std::vector<ServiceEntity> entries;
-    for (;;) {
+    // The sender numbers fragments 0..127; the real directory lists a handful of servers.
+    constexpr size_t kMaxFragments = 128, kMaxEntries = 4096;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(timeoutMs, 1000) * 4LL);
+    for (size_t fragment = 0;; ++fragment) {
+        if (fragment >= kMaxFragments) throw WonError("directory reply has too many parts");
+        if (std::chrono::steady_clock::now() > deadline) throw WonError("directory reply took too long");
         Bytes payload;
         if (!s.recvFrame(payload)) throw WonError("directory closed the connection");
         Reader r(payload);
@@ -116,6 +122,7 @@ std::vector<ServiceEntity> directoryLookup(const std::string& host, int port, co
         const uint32_t seq = r.u8();
         const uint32_t flags = r.u32();
         const uint32_t count = r.u16();
+        if (entries.size() + count > kMaxEntries) throw WonError("directory reply lists too many servers");
         for (uint32_t i = 0; i < count; ++i) {
             ServiceEntity e;
             if (flags & kDirFlagS) r.u8();
