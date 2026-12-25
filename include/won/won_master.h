@@ -126,6 +126,15 @@ private:
         std::chrono::steady_clock::time_point at;
     };
     std::map<ServerAddress, Session> sessions_;
+    // Requests an address may still make: a source address is easily faked,
+    // and the replies are much larger than the requests.
+    struct Asker {
+        double allowance;
+        std::chrono::steady_clock::time_point last;
+    };
+    std::map<std::string, Asker> askers_;
+    bool mayAskLocked(const std::string& ip);
+    bool openSessionLocked(const ServerAddress& peer, uint32_t session, uint32_t key);
     int timeoutSeconds_ = 180;
     std::vector<std::future<void>> publishes_;
     int fd_ = -1, port_ = 0;

@@ -115,6 +115,22 @@ int main() {
     auto pages = big.handleDatagram(req, "10.0.0.9", 5000);
     CHECK(pages.size() == 2 && pages[0][7] == 2 && getLE16(pages[0], 8) == kTorqueMasterMaxServers && getLE16(pages[1], 8) == 300 - kTorqueMasterMaxServers);
 
+    // Invented servers are not listed, and one address gets only so many lists.
+    MasterService flooded;
+    flooded.setSources(parseMasterSources("lan"));
+    const Bytes heartbeat{22, 0, 0, 0, 0, 0};
+    for (int i = 0; i < 20000; ++i)
+        flooded.handleDatagram(heartbeat, "10." + std::to_string(i >> 16) + "." + std::to_string(i >> 8 & 255) + "." + std::to_string(i & 255), 28000);
+    CHECK(flooded.liveServers().empty());
+    register_(flooded, "20.0.0.1", 28000, sample("CTFGame", "X", 0));
+    CHECK(flooded.liveServers().size() == 1);
+    for (int i = 0; i < 40; ++i) flooded.handleDatagram(heartbeat, "20.0.0.2", 1000 + i);
+    CHECK(flooded.liveServers().size() == 1);
+    int answered = 0;
+    for (int i = 0; i < 200; ++i) answered += !flooded.handleDatagram(req, "10.0.0.9", 5000).empty();
+    CHECK(answered >= 1 && answered <= 12);
+    CHECK(!flooded.handleDatagram(req, "10.0.0.10", 5000).empty());
+
     // Expiry.
     svc.setHeartbeatTimeoutSeconds(0);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));

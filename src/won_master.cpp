@@ -435,6 +435,43 @@ void MasterService::expireLocked() {
     }
 }
 
+namespace {
+constexpr size_t kMaxServers = 2048, kMaxServersPerIp = 32, kMaxSessions = 4096, kMaxAskers = 4096;
+constexpr double kAskBurst = 10, kAsksPerSecond = 2;
+}
+
+bool MasterService::mayAskLocked(const std::string& ip) {
+    const auto now = std::chrono::steady_clock::now();
+    if (askers_.size() >= kMaxAskers && !askers_.count(ip)) {
+        for (auto it = askers_.begin(); it != askers_.end();)
+            it = now - it->second.last > std::chrono::seconds(5) ? askers_.erase(it) : std::next(it);
+        if (askers_.size() >= kMaxAskers) return false;
+    }
+    Asker& a = askers_.try_emplace(ip, Asker{kAskBurst, now}).first->second;
+    a.allowance = std::min(kAskBurst, a.allowance + std::chrono::duration<double>(now - a.last).count() * kAsksPerSecond);
+    a.last = now;
+    if (a.allowance < 1) return false;
+    a.allowance -= 1;
+    return true;
+}
+
+// The info response has to repeat the session, which only the real owner of
+// the address receives; until then the server is not listed.
+bool MasterService::openSessionLocked(const ServerAddress& peer, uint32_t session, uint32_t key) {
+    const auto now = std::chrono::steady_clock::now();
+    if (!servers_.count(peer)) {
+        if (servers_.size() >= kMaxServers) return false;
+        size_t sameIp = 0;
+        for (const auto& kv : servers_) sameIp += std::equal(peer.ip, peer.ip + 4, kv.first.ip);
+        if (sameIp >= kMaxServersPerIp) return false;
+    }
+    if (sessions_.size() >= kMaxSessions && !sessions_.count(peer))
+        sessions_.erase(std::min_element(sessions_.begin(), sessions_.end(),
+                                         [](const auto& a, const auto& b) { return a.second.at < b.second.at; }));
+    sessions_[peer] = {session, key, now};
+    return true;
+}
+
 std::vector<MasterService::LiveServer> MasterService::liveServers() {
     std::lock_guard<std::mutex> lock(mu_);
     expireLocked();
@@ -538,16 +575,19 @@ std::vector<Bytes> MasterService::handleDatagram(const Bytes& data, const std::s
     uint32_t session = getLE16(data, 2), key = getLE16(data, 4);
     ServerAddress peer;
     if (!ServerAddress::parse(peerIp + ":" + std::to_string(peerPort), peer)) return replies;
+    if (type == 6 || type == 2 || type == 24) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!mayAskLocked(peerIp)) return replies;
+    }
     try {
         if (type == 22) {  // game heartbeat
             logEvent("master_heartbeat", peerIp + ":" + std::to_string(peerPort));
             {
                 std::lock_guard<std::mutex> lock(mu_);
-                auto& e = servers_[peer];
-                e.last = std::chrono::steady_clock::now();
+                expireLocked();
                 session = (uint32_t)random16();
                 key = (uint32_t)random16();
-                sessions_[peer] = {session, key, e.last};
+                if (!openSessionLocked(peer, session, key)) return replies;
             }
             Bytes r;
             put8(r, 10); put8(r, 0); putLE16(r, session); putLE16(r, key);
